@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Volt Shop</title>
+<style>
+  :root { --bg:#f4f5f7; --ink:#12151c; --volt:#ffd400; --line:#d5d9e0; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui, sans-serif; }
+  header { display:flex; align-items:center; gap:16px; padding:16px 24px; background:var(--ink); color:#fff; }
+  header h1 { margin:0; flex:1; font-size:1.6rem; }
+  header a { color:var(--volt); }
+  main { display:grid; grid-template-columns:1fr 300px; gap:24px; max-width:1000px; margin:24px auto; padding:0 24px; }
+  @media (max-width:760px) { main { grid-template-columns:1fr; } }
+  #grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:16px; }
+  .product-card, aside { background:#fff; border:1px solid var(--line); border-radius:8px; padding:12px; }
+  .product-card img { width:100%; border-radius:4px; }
+  .product-card h2 { margin:8px 0 0; font-size:1rem; }
+  .price { font-weight:700; margin:4px 0; }
+  .stock { margin:0 0 8px; color:#4a5160; font-size:.9rem; }
+  button { background:var(--ink); color:var(--volt); border:0; border-radius:6px; padding:8px 14px; font:inherit; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  input { width:100%; padding:8px; border:1px solid var(--line); border-radius:6px; font:inherit; }
+  #cart-lines { list-style:none; margin:0; padding:0; }
+  #cart-lines li { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 0; }
+  #cart-lines input { width:64px; }
+  .total { font-weight:700; margin:12px 0; }
+  .error { color:#a11; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Volt Shop</h1>
+  <a href="/login.html" data-testid="login-link">Log in</a>
+  <button type="button" id="cart-button" data-testid="cart-button" aria-label="Cart, 0 items"><span aria-hidden="true">🛒</span> <span id="cart-count" data-testid="cart-count">0</span></button>
+</header>
+<main>
+  <div>
+    <p id="grid-error" class="error" role="alert"></p>
+    <section id="grid" data-testid="product-grid"></section>
+  </div>
+  <aside id="cart">
+    <h2>Your cart</h2>
+    <ul id="cart-lines"></ul>
+    <p class="total">Total: <span id="total" data-testid="total">$0.00</span></p>
+    <form id="checkout">
+      <label for="name">David</label>
+      <input id="name" name="name" autocomplete="name">
+      <p><button type="submit" data-testid="place-order">Place order</button></p>
+    </form>
+    <p id="message" role="status" data-testid="message"></p>
+  </aside>
+</main>
+<script>
+  const $ = (s) => document.querySelector(s);
+  const money = (n) => '$' + n.toFixed(2);
+  let products = [];
+  let cart = [];
+  let placing = false;
+
+  const picture = (p) => 'data:image/svg+xml,' + encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100"><rect width="160" height="100" fill="#e6e9ef"/><text x="80" y="62" font-size="40" text-anchor="middle" fill="#12151c">${p.name[0]}</text></svg>`);
+
+  async function loadProducts() {
+    try {
+      const res = await fetch('/api/products');
+      if (!res.ok) throw new Error('Products request failed: ' + res.status);
+      products = await res.json();
+      renderProducts();
+    } catch (err) {
+      $('#grid-error').textContent = 'Could not load products. Please try again.';
+    }
+  }
+
+  function renderProducts() {
+    $('#grid').innerHTML = products.map((p) => `
+      <article class="product-card" data-testid="product-${p.id}">
+        <img src="${picture(p)}" alt="${p.name}">
+        <h2>${p.name}</h2>
+        <p class="price">${money(p.price)}</p>
+        <p class="stock">${p.stock > 0 ? p.stock + ' in stock' : 'Out of stock'}</p>
+        <button type="button" data-add="${p.id}"${p.stock > 0 ? '' : ' disabled'}>Add to cart</button>
+      </article>`).join('');
+  }
+
+  function renderTotals() {
+    const count = cart.reduce((s, c) => s + c.qty, 0);
+    $('#total').textContent = money(cart.reduce((s, c) => s + c.price * c.qty, 0));
+    $('#cart-count').textContent = count;
+    $('#cart-button').setAttribute('aria-label', `Cart, ${count} items`);
+  }
+
+  function renderCart() {
+    $('#cart-lines').innerHTML = cart.map((c) =>
+      `<li data-testid="cart-line">${c.name} <input type="number" min="1" value="${c.qty}" data-qty="${c.id}" aria-label="Quantity for ${c.name}"></li>`).join('');
+    renderTotals();
+  }
+
+  function addToCart(id) {
+    const p = products.find((x) => x.id === id);
+    const line = cart.find((c) => c.id === id);
+    if (line) line.qty += 1; else cart.push({ ...p, qty: 1 });
+    renderCart();
+  }
+
+  const msg = (text, isError) => {
+    $('#message').textContent = text;
+    $('#message').className = isError ? 'error' : '';
+  };
+
+  $('#grid').addEventListener('click', (e) => {
+    if (e.target.dataset.add) addToCart(Number(e.target.dataset.add));
+  });
+
+  $('#cart-lines').addEventListener('input', (e) => {
+    if (!e.target.dataset.qty) return;
+    const qty = Math.max(1, Math.floor(Number(e.target.value)) || 1);
+    cart.find((c) => c.id === Number(e.target.dataset.qty)).qty = qty;
+    renderTotals();
+  });
+
+  $('#cart-button').addEventListener('click', () => $('#cart').scrollIntoView());
+
+  $('#checkout').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (placing) return;
+    const name = $('#name').value.trim();
+    if (cart.length === 0) return msg('Your cart is empty.', true);
+    if (!name) return msg('Please enter your name.', true);
+    placing = true;
+    const button = $('[data-testid="place-order"]');
+    button.disabled = true;
+    try {
+      const res = await fetch('/api/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, items: cart.map((c) => ({ id: c.id, qty: c.qty })) }),
+      });
+      const data = await res.json();
+      if (!res.ok) return msg(data.error, true);
+      msg(`Thanks ${name}! Order ${data.orderId} placed. Total ${money(data.total)}.`, false);
+      cart = [];
+      renderCart();
+    } finally {
+      placing = false;
+      button.disabled = false;
+    }
+  });
+
+  loadProducts();
+</script>
+</body>
+</html>
