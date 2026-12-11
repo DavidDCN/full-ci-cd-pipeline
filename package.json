@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "start": "node server.js",
-    "test": "playwright test"
+    "test": "playwright test",
+    "check": "node --check server.js && node --check playwright.config.js"
   },
   "dependencies": {
     "express": "^4.19.2"
