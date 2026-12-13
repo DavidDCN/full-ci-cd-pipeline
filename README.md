@@ -1,4 +1,4 @@
-![CI](https://github.com/DavidDCN/Volt-Shop/actions/workflows/ci.yml/badge.svg?branch=main)
+Select-String -Path README.md -Pattern "badge.svg"
 # Volt Shop: a hands-on lab for Playwright testing
 
 A small electronics shop (Node + Express) used to learn how to test a website with **Playwright**: happy paths, edge cases, mocked API responses, and accessibility. The tests run on every push with **GitHub Actions**.
