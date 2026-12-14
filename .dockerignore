@@ -1,0 +1,12 @@
+node_modules
+tests
+playwright-report
+test-results
+playwright.config.js
+.git
+.github
+.gitignore
+*.md
+k6.exe
+Dockerfile
+.dockerignore
