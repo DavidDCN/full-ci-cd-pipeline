@@ -1,5 +1,5 @@
 FROM node:22-alpine
-
+LABEL org.opencontainers.image.source="https://github.com/DavidDCN/full-ci-cd-pipeline"
 WORKDIR /app
 
 COPY package.json package-lock.json ./
