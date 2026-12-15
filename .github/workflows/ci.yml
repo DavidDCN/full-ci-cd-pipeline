@@ -11,7 +11,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   check:
@@ -80,3 +80,67 @@ jobs:
             ${{ env.IMAGE }}:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  deploy-staging:
+    needs: image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: staging
+    steps:
+      - name: Deploy this exact image to staging
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: |
+          curl --fail --silent --show-error --max-time 60 \
+            "${HOOK}&imgURL=ghcr.io%2Fdaviddcn%2Ffull-ci-cd-pipeline%3A${GITHUB_SHA}"
+      - name: Smoke test staging
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+        run: |
+          for i in $(seq 1 20); do
+            if curl --fail --silent --max-time 30 "$APP_URL/api/health" | grep -q '"ok":true'; then
+              count=$(curl --fail --silent --max-time 30 "$APP_URL/api/products" | grep -o '"id"' | wc -l)
+              if [ "$count" -eq 6 ]; then
+                echo "Smoke test passed: healthy and $count products"
+                exit 0
+              fi
+              echo "Unexpected product count: $count"
+            fi
+            echo "Attempt $i not ready yet, waiting 15s"
+            sleep 15
+          done
+          echo "Smoke test FAILED"
+          exit 1
+
+  deploy-production:
+    needs: deploy-staging
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    steps:
+      - name: Deploy this exact image to production
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: |
+          curl --fail --silent --show-error --max-time 60 \
+            "${HOOK}&imgURL=ghcr.io%2Fdaviddcn%2Ffull-ci-cd-pipeline%3A${GITHUB_SHA}"
+      - name: Smoke test production
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+        run: |
+          for i in $(seq 1 20); do
+            if curl --fail --silent --max-time 30 "$APP_URL/api/health" | grep -q '"ok":true'; then
+              count=$(curl --fail --silent --max-time 30 "$APP_URL/api/products" | grep -o '"id"' | wc -l)
+              if [ "$count" -eq 6 ]; then
+                echo "Smoke test passed: healthy and $count products"
+                exit 0
+              fi
+              echo "Unexpected product count: $count"
+            fi
+            echo "Attempt $i not ready yet, waiting 15s"
+            sleep 15
+          done
+          echo "Smoke test FAILED"
+          exit 1
