@@ -1,0 +1,75 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: '0 18 * * *'
+  workflow_dispatch:
+    inputs:
+      simulate_failure:
+        description: 'Fail the live check on purpose to test the alert'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Install Playwright browser
+        run: npx playwright install --with-deps chromium
+      - name: Run Playwright tests
+        run: npx playwright test
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-playwright-report
+          path: playwright-report/
+          retention-days: 7
+
+  live-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Simulated failure (only when ticked)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.simulate_failure }}
+        run: |
+          echo "Simulated failure requested"
+          exit 1
+      - name: Production answers /api/health
+        run: |
+          for i in $(seq 1 12); do
+            if curl --fail --silent --max-time 30 "https://volt-shop-production.onrender.com/api/health" | grep -q '"ok":true'; then
+              echo "Production is healthy"
+              exit 0
+            fi
+            echo "Attempt $i failed, waiting 15s"
+            sleep 15
+          done
+          echo "Production did not answer"
+          exit 1
+
+  notify:
+    needs: [tests, live-check]
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh issue create --repo "$GITHUB_REPOSITORY" \
+            --title "Nightly run failed: $(date -u +%Y-%m-%d)" \
+            --body "The nightly checks failed. Details: $RUN_URL"
