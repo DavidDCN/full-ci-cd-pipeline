@@ -417,3 +417,65 @@ Simulate an unpredictable network by delaying the products API by a random 0 to 
 - [ ] You have run the three pain-point experiments
 
 **Next ideas:** move shared selectors into `tests/helpers.js`, add a test for the `route.abort()` network failure, and add keyboard-only checkout and colour-contrast checks.
+
+
+## CI/CD pipeline
+
+Every change reaches production through a pull request and an automated chain of checks. Nothing is deployed by hand.
+
+```mermaid
+flowchart LR
+  PR[Pull request] --> check --> test --> image
+  image --> staging[deploy-staging + smoke test]
+  staging --> approval{Manual approval}
+  approval --> production[deploy-production]
+```
+
+### Stages
+
+| Job | Runs on | What it does |
+|---|---|---|
+| `check` | every PR and push | Installs dependencies and checks the server code for syntax errors. |
+| `test` | after `check` | Runs the Playwright suite (23 tests) in Chromium. |
+| `image` | after `test` | Builds the Docker image. On `main` it also publishes it to GitHub Container Registry, tagged `latest` and with the commit SHA. |
+| `deploy-staging` | `main` only | Deploys that exact image to staging, then smoke-tests `/api/health` and the product list. |
+| `deploy-production` | `main` only, after staging passes | Waits for a manual approval, deploys the same image, then smoke-tests again. |
+
+Each job runs only if the one before it passed, so a red test never produces an image and a failed staging check never reaches production.
+
+### Protection rules
+
+- `main` accepts changes only through a pull request.
+- The `check` and `test` jobs must pass before a pull request can be merged. Force pushes and branch deletion are blocked.
+- The `production` environment requires an approval, and administrators cannot bypass it.
+- Deploy hooks are stored as environment secrets, never in the code. Each environment has its own `RENDER_DEPLOY_HOOK` secret and `APP_URL` variable.
+
+### Environments
+
+| Environment | URL |
+|---|---|
+| Staging | https://volt-shop-staging.onrender.com |
+| Production | https://volt-shop-production.onrender.com |
+
+Both run on a free hosting plan, so after a period of inactivity the first request can take about a minute.
+
+### Nightly checks
+
+A scheduled workflow runs every day at 18:00 UTC (02:00 in the Philippines). It runs the full test suite and checks that production answers `/api/health`. If anything fails, it opens an issue in this repository with a link to the failed run. It can also be started by hand from the Actions tab, with an option to simulate a failure.
+
+### Rolling back
+
+1. Open the pull request that introduced the problem and click **Revert**. GitHub creates a new pull request that undoes it.
+2. Wait for the checks, merge, then approve the production deployment.
+3. Confirm the site is healthy at `/api/health`.
+
+History is never rewritten: the revert is a normal commit that goes through the same checks as any other change.
+
+### Running the image locally
+
+```
+docker pull ghcr.io/daviddcn/full-ci-cd-pipeline:latest
+docker run --rm -p 8081:3000 ghcr.io/daviddcn/full-ci-cd-pipeline:latest
+```
+
+Then open http://localhost:8081.
