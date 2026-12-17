@@ -1,480 +1,395 @@
 [![CI](https://github.com/DavidDCN/full-ci-cd-pipeline/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/DavidDCN/full-ci-cd-pipeline/actions/workflows/ci.yml)
-# Volt Shop: a hands-on lab for Playwright testing
 
-A small electronics shop (Node + Express) used to learn how to test a website with **Playwright**: happy paths, edge cases, mocked API responses, and accessibility. The tests run on every push with **GitHub Actions**.
+# From `git push` to production: a hands-on CI/CD pipeline
 
-| Technique | Question it answers | Test file |
-|---|---|---|
-| Happy path | Does the main flow work when everything goes right? | `tests/shop.spec.js` |
-| Edge cases | What happens with empty input, odd characters, extreme values, rapid clicks? | `tests/edge-cases.spec.js` |
-| Mocking | How does the page react when the API fails or returns unusual data? | `tests/mocking.spec.js` |
-| Accessibility | Can everyone use it, including keyboard and screen-reader users? | `tests/accessibility.spec.js` |
+This guide teaches you to build a complete delivery pipeline with **GitHub Actions**, **Docker** and **Render**. You start from a small sample app that already has tests, then add each stage yourself and learn why it exists.
 
-The version in this repository is the **fixed** one: all 23 tests pass. Section 9 shows how to put the bugs back so you can watch the tests catch them.
-
----
-
-## Contents
-
-1. [Project layout](#1-project-layout)
-2. [Install the basics](#2-install-the-basics)
-3. [Run the shop](#3-run-the-shop)
-4. [Your first Playwright run](#4-your-first-playwright-run)
-5. [Edge-case tests](#5-edge-case-tests)
-6. [Mocking API responses](#6-mocking-api-responses)
-7. [Accessibility tests](#7-accessibility-tests)
-8. [GitHub Actions](#8-github-actions)
-9. [Break it on purpose](#9-break-it-on-purpose)
-10. [The pain points of hand-written tests](#10-the-pain-points-of-hand-written-tests)
-11. [Reading results: cheat sheet](#11-reading-results-cheat-sheet)
-12. [FAQ](#12-faq)
-13. [Setup complete checklist](#13-setup-complete-checklist)
-
----
-
-## 1. Project layout
-
-```
-Volt Shop/                         <- project root = git repo root
-├─ .github/workflows/ci.yml        <- tells GitHub which commands to run
-├─ public/index.html               <- the shop page (products, cart, checkout)
-├─ public/login.html               <- the login page
-├─ server.js                       <- the API (products, login, orders)
-├─ tests/shop.spec.js              <- happy-path tests (5)
-├─ tests/edge-cases.spec.js        <- edge-case tests (7)
-├─ tests/mocking.spec.js           <- mocked-API tests (4)
-├─ tests/accessibility.spec.js     <- accessibility tests (7)
-├─ playwright.config.js            <- Playwright settings
-├─ package.json
-└─ .gitignore
-```
-
-**Q: Why must `.github/workflows/ci.yml` sit at the repo root?**
-**A:** GitHub only looks for workflows in `.github/workflows/` at the top of the repository. If the folder is inside another folder, the Actions tab shows "Get started" and nothing runs.
-
-**Q: What does the API offer?**
-**A:**
-
-| Endpoint | Purpose |
-|---|---|
-| `GET /api/health` | Returns `{"ok":true}`; used to know the server is ready |
-| `GET /api/products` | The 6 products |
-| `POST /api/login` | Demo account: `demo@volt.test` / `volt1234` |
-| `POST /api/orders` | Places an order (takes ~150 ms, like a payment provider) |
-| `GET /api/orders/count` | How many orders the server has received |
-
----
-
-## 2. Install the basics
-
-You need **Node.js 20 or newer**, **Git**, and a terminal. Commands below are for Windows PowerShell; they also work on macOS and Linux.
-
-**Run this:**
-```powershell
-node -v
-git --version
-```
-
-**Q: What should I see?**
-**A:** A version number for each, such as `v20.x.x` and `git version 2.x`. If a command is "not recognized", install that program (nodejs.org, git-scm.com), then **close and reopen the terminal**.
-
-**Run this:**
-```powershell
-git clone <your-repo-url>
-cd <your-repo-folder>
-npm install
-npx playwright install chromium
-```
-
-**Q: What does each command do?**
-**A:** `git clone` downloads the project. `npm install` reads `package.json` and downloads the libraries (Express, Playwright's test runner, and the axe-core accessibility scanner) into `node_modules`. `npx playwright install chromium` downloads the browser itself (about 300 MB, once), because the Playwright library controls a browser but does not include one.
-
-**Q: PowerShell says `&&` is not a valid separator, or `unzip` is not recognized.**
-**A:** Older Windows PowerShell has no `&&` and no `unzip`. Put each command on its own line, and extract zips with `Expand-Archive file.zip -DestinationPath .`.
-
----
-
-## 3. Run the shop
-
-**Run this:**
-```powershell
-npm start
-```
-
-**Q: What should I see?**
-**A:** `Volt Shop running on http://localhost:3000`. Open that address in a browser: you can add products to the cart, type a name, and place an order. Leave this terminal running while you explore, then stop it with Ctrl+C.
-
-**Q: Do I need the shop running to run the tests?**
-**A:** No. `playwright.config.js` contains a `webServer` setting that starts the shop by itself and waits for `/api/health` to answer. If you already have it running, Playwright reuses it.
-
-**Q: "Port 3000 is already in use". How do I free it?**
-**A:** An earlier server is still running. In PowerShell:
-```powershell
-netstat -ano | findstr :3000
-taskkill /PID <the number at the end of the line> /F
-```
-
----
-
-## 4. Your first Playwright run
-
-**Run this:**
-```powershell
-npx playwright test
-```
-
-**Q: What should I see in the fixed project?**
-**A:** `23 passed`.
-
-**Q: Where does a line like `Volt Shop: happy path › home page shows 6 products (4.8s)` come from?**
-**A:** From the names you write in the test file:
-```js
-test.describe('Volt Shop: happy path', () => {                 // group name
-  test('home page shows 6 products', async ({ page }) => {     // test name
-    await page.goto('/');
-    await expect(page.locator('.product-card')).toHaveCount(6); // the actual check
-  });
-});
-```
-The `›` is only a separator. Playwright measures the time itself.
-
-**Q: How does Playwright decide ✓ or ✘?**
-**A:** It runs the function line by line. If every line finishes, the test passes. If any line throws an error, the test stops and fails. `expect(...)` is the line that throws. **The test name is only a label**: Playwright never checks it against the code, so a test named "total is correct" with no `expect` for the total would pass anyway. Always check that the label and the `expect` say the same thing.
-
-**Q: Why is the first test slower than the others?**
-**A:** It pays the startup cost: launching the browser and loading the page for the first time.
-
-**Useful commands:**
-```powershell
-npx playwright test tests/edge-cases.spec.js   # one file
-npx playwright test -g "double-click"          # tests whose name contains this text
-npx playwright test --headed                   # watch the browser while it runs
-npx playwright test --ui                       # interactive mode with a timeline
-npx playwright show-report                     # open the HTML report
-```
-
-**Q: What is in the HTML report?**
-**A:** Every test with its result, and for failures a screenshot and a **trace** (a step-by-step recording you can scrub through). Click **View Trace** on any failed test.
-
----
-
-## 5. Edge-case tests
-
-**Why:** happy-path tests only prove that things work when everyone behaves. Edge cases test the unexpected: empty inputs, special characters, extreme values, and rapid interactions.
-
-`tests/edge-cases.spec.js` has 7 tests. Two examples:
-
-```js
-test('a negative quantity never gives a negative total', async ({ page }) => {
-  await addToCart(page, 1);
-  await page.getByLabel('Quantity for Wireless Headphones').fill('-2');
-  await expect(page.getByTestId('total')).not.toContainText('-');
-});
-
-test('the API rejects a negative quantity', async ({ request }) => {
-  const res = await request.post('/api/orders', {
-    data: { name: 'Ada', items: [{ id: 1, qty: -1 }] },
-  });
-  expect(res.status()).toBe(400);
-});
-```
-
-**Q: What is `request` in `{ request }`?**
-**A:** Playwright's built-in HTTP client. It talks to the API directly, with no browser, which is useful for "what does the server do with a bad value?".
-
-**Q: There is a browser test and an API test for negative quantities. Why both?**
-**A:** The page runs in the customer's browser, and the API test never opens a page. Anyone can send a request straight to the server, so fixing only the page would leave the server accepting `qty: -1`. The page check gives instant feedback to users; the server check is the last line of defense. Fix both.
-
-**Q: Why does the double-click test compare an order count before and after?**
-**A:** The server remembers every order since it started, so the test reads the count before, clicks, and checks that it grew by exactly 1. The server waits 150 ms before answering, which gives the second click time to arrive and makes the bug reproducible instead of random.
-
-**Q: What does `test.beforeEach` do?**
-**A:** It runs before every test in the group. Here it opens the shop and waits for the 6 products, so each test starts from the same place.
-
----
-
-## 6. Mocking API responses
-
-**Why:** a real server rarely fails on demand. With mocking, the page still runs in a real browser, but when it asks the API something, Playwright answers with a fake response you choose. You can test failures and rare data that are hard to create for real.
-
-```js
-const mockProducts = (page, status, body) =>
-  page.route('**/api/products*', (route) =>
-    route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
-  );
-```
-
-**Q: What do the pieces mean?**
-**A:** `page.route(pattern, handler)` means "whenever the page asks for a URL matching this pattern, call my handler instead of the real server". `route.fulfill({...})` answers with a fake response; the body must be text, hence `JSON.stringify`. In the pattern, `**` means "anything before" and `*` means "anything after".
-
-**Q: What is the most common mistake?**
-**A:** Registering the route **after** `page.goto('/')`. The page has already fetched the real data by then. Always register the route first.
-
-**Q: What does a mock NOT prove?**
-**A:** It proves how the **page** reacts, not how the real server behaves. Keep some un-mocked tests (like the happy path) so the two sides are still checked against each other.
-
-**Q: The "failed payment" test checks the order count too. Why?**
-**A:** It proves the fake `500` never reached the real server. The mock lives only in the browser.
-
-**Try it yourself:** write a test where the products request fails at the network level. Use `route.abort()` in place of `route.fulfill(...)`, and expect the same error message.
-
----
-
-## 7. Accessibility tests
-
-**Why:** some users cannot see the screen and rely on a screen reader that reads out labels and names. Others cannot use a mouse and move only with the Tab key. A page can look perfect and still be unusable for them.
-
-`tests/accessibility.spec.js` has 5 manual checks and 2 automatic scans:
-
-| Check | What it verifies |
-|---|---|
-| All images have alt text | Every `<img>` has an `alt` attribute |
-| Login inputs have labels | Every input has a `<label for>` or `aria-label` |
-| One h1, no skipped levels | Heading levels never jump (for example h1 straight to h3) |
-| Cart button has an accessible name | A screen reader announces something meaningful |
-| Place order reachable with Tab | Keyboard users can reach the main button |
-| axe scan: shop page and login page | Hundreds of known rules, run automatically |
-
-**Q: Why does the test wait for the products before counting images?**
-**A:** `locator.count()` does **not** wait. If the page has not finished loading, it returns 0 and the test could pass for the wrong reason. A helper opens the page and waits for all 6 product cards first.
-
-**Q: What is an "accessible name"?**
-**A:** The name a screen reader announces for an element. It is not always the text you see. The cart button shows an icon and a number; without an `aria-label`, a blind user hears just "0, button".
-
-**Q: If I run axe, do I still need the manual tests?**
-**A:** Yes. axe cannot judge meaning. In this project the original cart button was announced as "0", and the original login inputs had only placeholders. A rule accepts both, but a human knows neither is helpful. On the other hand, axe checks many things the manual tests never touch (colour contrast, ARIA misuse). Use both.
-
-**Q: What does an axe failure look like?**
-**A:** One line per violated rule, such as `image-alt: 1 element(s) - Images must have alternative text`. The rule ID is searchable, and its documentation explains the fix.
-
----
-
-## 8. GitHub Actions
-
-`.github/workflows/ci.yml` runs the tests on a fresh Linux machine.
-
-```yaml
-name: CI                      # label shown in the Actions tab
-
-on:                           # WHEN to run
-  push:
-    branches: [main]
-  pull_request:
-
-jobs:                         # WHAT to run
-  e2e:                        # job name (your choice)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4          # download the code
-      - uses: actions/setup-node@v4        # install Node
-        with:
-          node-version: 20
-          cache: npm
-      - name: Install dependencies
-        run: npm install
-      - name: Install Playwright browser
-        run: npx playwright install --with-deps chromium
-      - name: Run Playwright tests
-        run: npx playwright test
-      - name: Upload Playwright report
-        if: always()                       # upload even if tests failed
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-report
-          path: playwright-report/
-          retention-days: 7
-```
-
-**Q: Does `ci.yml` contain the tests?**
-**A:** No. It contains the **commands** that start them, the same ones you type yourself. The tests live in `tests/`. `ci.yml` says when and which command; the test files say what to check.
-
-**Q: When does it run?**
-**A:** On every push to `main` and every pull request, because that is what `on:` says. Changing `ci.yml` is also a push, so it triggers a run too.
-
-**Q: How do I skip a run?**
-**A:** Put `[skip ci]` in the commit message, for example `git commit -m "fix typo [skip ci]"`. Use it for documentation only. To ignore certain files for good, add a filter under `push:`:
-```yaml
-    paths-ignore: ['**.md', 'docs/**']
-```
-
-**Q: Where is the downloadable zip on the run page?**
-**A:** It is the `playwright-report` artifact, created by the last step. `npx playwright test` writes the `playwright-report/` folder (because the config asks for the `html` reporter); the upload step packages it. `if: always()` makes sure it uploads even when tests fail, which is when you need it most.
-
-**Q: Why does a failing test show two ✘ lines in CI?**
-**A:** `playwright.config.js` sets `retries: 1` in CI. A flaky test passes on the second try; a real bug fails both times.
-
-**Q: A test passes on my computer but fails on GitHub. Why?**
-**A:** CI runs on a smaller shared machine with a fresh install. Timing-sensitive tests, missing dependencies, and files that were never committed are the usual causes. Download the report from the run and compare.
-
-**Q: What does the warning "Node.js 20 is deprecated" mean?**
-**A:** It is a warning about the runtime used by some actions, not a failure. The run still passes; update the action versions later.
-
----
-
-## 9. Break it on purpose
-
-Put the bugs back one at a time, run the tests, and read each failure.
-
-| # | Put the bug back | Failing test(s) |
-|---|---|---|
-| 1 | In `index.html`, change the quantity line to `const qty = Number(e.target.value);` | negative quantity total |
-| 2 | In `server.js`, delete the two `if` lines that check `it.qty` | API rejects negative quantity |
-| 3 | In `index.html`, show the order message with `$('#message').innerHTML = ...` | HTML shown as plain text |
-| 4 | In `index.html`, delete `if (placing) return;` and `button.disabled = true;` | double-click |
-| 5 | In `loadProducts`, remove the `try/catch` and the `res.ok` check (keep only `fetch`, `res.json()`, `renderProducts()`) | error message when API fails |
-| 6 | In `renderProducts`, delete the `disabled` part of the button | out-of-stock cannot be added |
-| 7 | Delete `alt="${p.name}"` from the image | alt text, axe `image-alt` |
-| 8 | In `login.html`, replace the labels with `placeholder="Email"` and `placeholder="Password"` | login labels (and the login tests that use `getByLabel`) |
-| 9 | Change `<h2>${p.name}</h2>` to `<h3>` | heading order, axe `heading-order` |
-| 10 | Delete both `aria-label` lines for the cart button | cart button accessible name |
-
-With **all** bugs back, expect 12 passed and 11 failed. Note that the original login page passes the axe scan even though the manual label test fails.
-
-**Q: How do I find the line to change from a failure?**
-**A:** The tools show *that* something is wrong and *where it hurts*, not which line is guilty. Read what failed, then the `Expected` and `Received` lines, then any `PAGE ERROR:` output, and search the code for the element or route involved. Examples:
-- `Expected: "$-159.98"`... a negative total means the quantity is not checked.
-- `PAGE ERROR: products.map is not a function` means the page treated an error object as a product list.
-- `Expected: 1, Received: 2` on an order count means something was submitted twice.
-- `Expected: disabled, Received: enabled` points at the exact button.
-
----
-
-## 10. The pain points of hand-written tests
-
-Run these on the green suite, so each failure comes from the experiment alone.
-
-**Experiment 1: maintenance burden.** In `index.html`, change the label `Full name` to `Your name`, then run:
-```powershell
-npx playwright test --timeout=5000
-```
-**Q: What happens?**
-**A:** 7 tests fail. One word changed in one file, and every test that looks for "Full name" breaks. The `--timeout=5000` flag makes each stuck test give up after 5 seconds; without it each one waits 30. The cure is to keep each selector in **one** place, for example a `tests/helpers.js` file that every test imports. Change the label back when you are done.
-
-**Experiment 2: flaky tests.** A test that guesses how long to wait passes or fails depending on timing, with no code change:
-```js
-await page.waitForTimeout(150);                                  // BAD: a guess
-expect(await page.locator('.product-card').count()).toBe(6);
-
-await expect(page.locator('.product-card')).toHaveCount(6);      // GOOD: waits for the real thing
-```
-Simulate an unpredictable network by delaying the products API by a random 0 to 300 ms with `page.route(...)`, then run `npx playwright test <file> --repeat-each=10`.
-
-**Q: What did this show?**
-**A:** The BAD version failed some of the 10 runs; the GOOD version passed all 10. Never "wait longer". Wait for the thing you need (`expect` retries automatically), or remove the unpredictable network with mocking.
-
-**Experiment 3: time cost.**
-```powershell
-(Get-Content tests\*.spec.js).Count
-(Get-Content public\index.html).Count
-```
-**Q: What does it show?**
-**A:** About 240 lines of tests for a page of about 150 lines, and every new feature adds more.
-
----
-
-## 11. Reading results: cheat sheet
-
-| You see | It means |
-|---|---|
-| `✓` / `✘` per test | passed / failed |
-| `Expected` vs `Received` | what the test wanted vs what the page showed |
-| `Locator: ...` and `element(s) not found` | the element the test looked for does not exist (yet) |
-| `Timeout: 5000ms` | Playwright retried for 5 seconds and the condition never became true |
-| `retry #1` | CI ran the failing test once more |
-| `trace.zip` | a recording of the failed test; open with `npx playwright show-trace <path>` |
-| `PAGE ERROR: ...` | a JavaScript error inside the page (printed by the mocking test) |
-| `axe violations: [...]` | accessibility rules that failed, one per line |
-
----
-
-## 12. FAQ
-
-**Q: What are `data-testid` attributes for?**
-**A:** Stable labels on page elements (for example `data-testid="total"`) so tests do not break when the design or wording changes. Prefer role and label selectors (`getByRole`, `getByLabel`) where possible, because they also check accessibility; use test IDs for elements that have no good role or label.
-
-**Q: A job went green, but I expected red. What should I check?**
-**A:** First, that the test has an `expect` for the thing named in its title. Then, that the data is what you think it is (a mock may hide the real behavior). Then, that the test actually waits for the page to be ready.
-
-**Q: What is the difference between `toHaveCount` and `locator.count()`?**
-**A:** `toHaveCount` retries until the count is right (or the timeout passes). `count()` reads the number once, immediately.
-
-**Q: Where do I add a new test?**
-**A:** In the file for its technique, or a new `tests/<name>.spec.js`: Playwright runs every `*.spec.js` in `tests/` automatically, and CI picks it up with no change to `ci.yml`.
-
----
-
-## 13. Setup complete checklist
-
-- [ ] `node -v` shows version 20 or newer
-- [ ] `npm install` finished without errors
-- [ ] `npx playwright install chromium` finished
-- [ ] `npm start` shows `Volt Shop running on http://localhost:3000`, and the shop works in the browser
-- [ ] `npx playwright test` shows `23 passed`
-- [ ] `npx playwright show-report` opens the report
-- [ ] `.github/workflows/ci.yml` is at the repo root and the **Actions** tab shows a green run
-- [ ] You have put each bug back once and seen its test turn red
-- [ ] You have run the three pain-point experiments
-
-**Next ideas:** move shared selectors into `tests/helpers.js`, add a test for the `route.abort()` network failure, and add keyboard-only checkout and colour-contrast checks.
-
-
-## CI/CD pipeline
-
-Every change reaches production through a pull request and an automated chain of checks. Nothing is deployed by hand.
+**The goal:** every change you merge into `main` is tested, packaged, rehearsed on staging and, after your approval, released to production, without copying a single file by hand. Every other branch must pass the same checks before it is allowed to merge.
 
 ```mermaid
 flowchart LR
-  PR[Pull request] --> check --> test --> image
-  image --> staging[deploy-staging + smoke test]
-  staging --> approval{Manual approval}
-  approval --> production[deploy-production]
+  A[Push a branch] --> B[Pull request]
+  B --> C{check + test pass?}
+  C -- no --> X[Merge blocked]
+  C -- yes --> D[Merge to main]
+  D --> E[Build Docker image]
+  E --> F[Deploy to staging]
+  F --> G[Smoke test]
+  G --> H{You approve?}
+  H -- yes --> I[Deploy to production]
 ```
 
-### Stages
+## 1. What you need
 
-| Job | Runs on | What it does |
-|---|---|---|
-| `check` | every PR and push | Installs dependencies and checks the server code for syntax errors. |
-| `test` | after `check` | Runs the Playwright suite (23 tests) in Chromium. |
-| `image` | after `test` | Builds the Docker image. On `main` it also publishes it to GitHub Container Registry, tagged `latest` and with the commit SHA. |
-| `deploy-staging` | `main` only | Deploys that exact image to staging, then smoke-tests `/api/health` and the product list. |
-| `deploy-production` | `main` only, after staging passes | Waits for a manual approval, deploys the same image, then smoke-tests again. |
-
-Each job runs only if the one before it passed, so a red test never produces an image and a failed staging check never reaches production.
-
-### Protection rules
-
-- `main` accepts changes only through a pull request.
-- The `check` and `test` jobs must pass before a pull request can be merged. Force pushes and branch deletion are blocked.
-- The `production` environment requires an approval, and administrators cannot bypass it.
-- Deploy hooks are stored as environment secrets, never in the code. Each environment has its own `RENDER_DEPLOY_HOOK` secret and `APP_URL` variable.
-
-### Environments
-
-| Environment | URL |
+| Tool | Why |
 |---|---|
-| Staging | https://volt-shop-staging.onrender.com |
-| Production | https://volt-shop-production.onrender.com |
+| A GitHub account | Hosts the code, runs the pipeline, stores the Docker image. |
+| Git | Tracks changes and sends them to GitHub. |
+| Node.js 20 or newer | Runs the app and the tests. |
+| Docker Desktop | Builds and runs the image on your own computer so you can test it before CI does. |
+| A Render account (free plan) | Runs the app on the internet. |
+| An editor (VS Code or similar) and PowerShell | Windows commands in this guide are PowerShell. Run commands one per line, because `&&` does not work in older PowerShell. |
 
-Both run on a free hosting plan, so after a period of inactivity the first request can take about a minute.
+### Files the project must contain
 
-### Nightly checks
+| File | What it is for | What goes wrong without it |
+|---|---|---|
+| `package.json` | Lists dependencies and the scripts `start`, `test` and `check`. | The pipeline cannot install or run anything. |
+| `package-lock.json` | Pins exact dependency versions. | `npm ci` fails, and builds differ between machines. |
+| `server.js` and `public/` | The app itself. It must read its port from `process.env.PORT`. | Hosting cannot tell the app which port to use. |
+| `playwright.config.js` | Starts the app for tests and waits for `/api/health`. | Tests cannot reach the app. |
+| `tests/*.spec.js` | The automated browser tests (happy path, edge cases, mocking, accessibility). | The pipeline has nothing to protect you with. |
+| `Dockerfile` | The recipe that builds the image. | No image, so nothing to deploy. |
+| `.dockerignore` | Keeps tests, `.git` and `node_modules` out of the image. | Large, messy images. |
+| `.gitignore` | Keeps `node_modules` and test output out of git. | Huge commits full of generated files. |
+| `.github/workflows/ci.yml` | The main pipeline. | Nothing runs. |
+| `.github/workflows/nightly.yml` | The scheduled health checks. | Problems that appear while nobody pushes go unnoticed. |
 
-A scheduled workflow runs every day at 18:00 UTC (02:00 in the Philippines). It runs the full test suite and checks that production answers `/api/health`. If anything fails, it opens an issue in this repository with a link to the failed run. It can also be started by hand from the Actions tab, with an option to simulate a failure.
+The app must also answer `GET /api/health` with `{"ok":true}`. Tests, Docker and the hosting provider all use it to ask "are you alive?".
 
-### Rolling back
+## 2. Start from the sample app
 
-1. Open the pull request that introduced the problem and click **Revert**. GitHub creates a new pull request that undoes it.
-2. Wait for the checks, merge, then approve the production deployment.
-3. Confirm the site is healthy at `/api/health`.
+Download the starting point, which is a small shop with 23 Playwright tests, then make it your own:
 
-History is never rewritten: the revert is a normal commit that goes through the same checks as any other change.
-
-### Running the image locally
-
+```powershell
+git clone https://github.com/DavidDCN/Volt-Shop.git my-pipeline
+cd my-pipeline
+npm ci
+npx playwright install chromium
+npx playwright test
 ```
-docker pull ghcr.io/daviddcn/full-ci-cd-pipeline:latest
+
+You want `23 passed`. Then create an empty repository on GitHub (make it **public**, see stage 2) and point your folder at it:
+
+```powershell
+git remote set-url origin https://github.com/YOUR-NAME/YOUR-REPO.git
+git push -u origin main
+```
+
+Everywhere this guide shows `daviddcn/full-ci-cd-pipeline`, use **your own** name and repository in **lowercase**, because Docker image names must be lowercase.
+
+## 3. Words you will meet
+
+| Word | Meaning |
+|---|---|
+| **CI** (continuous integration) | Every change is built and tested automatically. |
+| **CD** (continuous delivery/deployment) | Every tested change is released automatically, with optional human approval. |
+| **Workflow** | One YAML file in `.github/workflows/`. |
+| **Job** | A group of steps that runs on one fresh machine (the **runner**). |
+| **Step** | One command or one prebuilt action inside a job. |
+| **`needs`** | "Do not start this job until that one has passed." |
+| **Artifact** | A file a job saves so you can download it later (for example the test report). |
+| **Secret** | A hidden value such as a deploy hook. It is never printed in logs. |
+| **Environment** | A named target (`staging`, `production`) with its own secrets and optional required approval. |
+| **Image** | A sealed package of your app plus everything it needs to run. |
+| **Container** | A running copy of an image. |
+| **Registry** | A store for images. We use GitHub Container Registry (GHCR). |
+| **Tag** | A label on an image, such as `latest` or a commit SHA. |
+| **Smoke test** | A tiny check that the deployed app answers at all. |
+| **Ruleset** | A GitHub rule such as "pull request required" or "these checks must pass". |
+
+## 4. The five stages
+
+### Stage 1: ordered jobs
+
+**What we learn:** jobs that wait for each other with `needs`, caching, and a status badge.
+**Why:** cheap checks run first, so a typo fails in seconds instead of after a two-minute browser run.
+
+```yaml
+jobs:
+  check:   # fast syntax check
+  test:
+    needs: check
+  image:
+    needs: test
+```
+
+Also in `ci.yml`:
+- `npm ci` instead of `npm install`: exact versions from the lock file, and faster.
+- `cache: npm` in `setup-node`: reuses downloaded packages between runs.
+- `permissions: contents: read`: the workflow can only read the repository, which limits damage if something goes wrong.
+- `concurrency`: a new push cancels an older run of the same branch (but never a production deployment on `main` that is waiting for approval).
+- `workflow_dispatch`: adds a manual **Run workflow** button.
+- `workers: 1` in `playwright.config.js`: the tests share one in-memory order counter, so they must not run in parallel.
+
+**Prove it:** add a stray `}` to the end of `server.js`. `check` goes red and every later job is skipped. That is `needs` doing its job.
+
+### Stage 2: pull requests and branch protection
+
+**What we learn:** a pull request (PR) proposes a merge, and a ruleset enforces that red cannot merge.
+**Why:** without it you push to `main` and find out afterwards. With it, a failing change never lands.
+
+On GitHub, go to **Settings → Rules → Rulesets → New ruleset → New branch ruleset**:
+1. Name `protect-main`, enforcement **Active**, target the **default branch**.
+2. Tick **Require a pull request before merging** (0 approvals is fine when you work alone).
+3. Tick **Require status checks to pass** and add `check` and `test`.
+4. Keep **Block force pushes** and **Restrict deletions** ticked. Leave the bypass list empty.
+
+Required checks are matched by **job name**, so never rename `check` or `test` without updating the rule.
+
+On GitHub's free plan these protections (and approvals for environments in stage 4) need a **public** repository, as of writing. Check the current plan terms yourself.
+
+**Prove it:** `git commit --allow-empty -m "test"` then `git push` on `main` is rejected with "Changes must be made through a pull request".
+
+### Stage 3: Docker image published to GHCR
+
+**What we learn:** build an image, log in to the registry, publish only from `main`.
+**Why:** the thing you test must be the exact thing you ship. An image is one sealed package that behaves the same on your laptop, on staging and in production.
+
+The `image` job builds on **every** pull request (to prove the Dockerfile still works) but publishes only on a push to `main`:
+
+```yaml
+image:
+  needs: test
+  permissions:
+    contents: read
+    packages: write          # only this job may upload images
+  env:
+    IMAGE: ghcr.io/YOUR-NAME/YOUR-REPO
+    PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+  steps:
+    - uses: actions/checkout@v4
+    - uses: docker/setup-buildx-action@v3
+    - name: Log in to GHCR
+      if: env.PUBLISH == 'true'
+      uses: docker/login-action@v3
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    - uses: docker/build-push-action@v6
+      with:
+        context: .
+        push: ${{ env.PUBLISH == 'true' }}
+        tags: |
+          ${{ env.IMAGE }}:latest
+          ${{ env.IMAGE }}:${{ github.sha }}
+```
+
+- `GITHUB_TOKEN` is a temporary password GitHub creates for each run. You never create or store it.
+- Every image gets two tags. `latest` moves to the newest image. The commit SHA never moves, which is what makes exact rollbacks possible.
+- After the first publish, open the package on GitHub and set its visibility to **Public** if you want anyone to be able to `docker pull` it. Package visibility is separate from repository visibility.
+
+### Stage 4: staging, smoke test and manual approval
+
+**What we learn:** environments, secrets, deploy hooks and an approval gate.
+**Why:** staging proves the **deployment itself** works (port, settings, image pull) before real users are involved, and the approval makes releasing a deliberate human decision.
+
+1. In Render, create two **Web Service → Existing Image** services from your image: one `…-staging`, one `…-production`. Use the free plan, health check path `/api/health`, and the same port as the app (`PORT=3000`).
+2. On GitHub, go to **Settings → Environments** and create `staging` and `production`. On `production`, tick **Required reviewers** and add yourself, and untick **Allow administrators to bypass configured protection rules**.
+3. In **each** environment add the secret `RENDER_DEPLOY_HOOK` (from the Render service's Settings page, never share it) and the variable `APP_URL`.
+4. Deploy jobs run only on a push to `main`:
+
+```yaml
+deploy-staging:
+  needs: image
+  if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+  environment: staging
+deploy-production:
+  needs: deploy-staging
+  if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+  environment: production      # pauses here until you approve
+```
+
+Each deploy step calls the hook with the **exact commit's image**:
+
+```bash
+curl --fail "${HOOK}&imgURL=ghcr.io%2FYOUR-NAME%2FYOUR-REPO%3A${GITHUB_SHA}"
+```
+
+The smoke test then retries for up to five minutes (free instances sleep and wake slowly) until `/api/health` answers and `/api/products` returns the expected items.
+
+**Approving a deployment:** open **Actions**, click the run, click **Review pending deployments**, tick `production` and press the green **Approve and deploy**. Do not use the red "bypass" button, because it defeats the point of the gate.
+
+### Stage 5: nightly checks, alerts and rollback
+
+**What we learn:** scheduled workflows, automatic issue creation, and undoing a release.
+**Why:** things break without any commit (a dependency changes, the site goes down). A pipeline that only runs on pushes cannot notice that.
+
+- `nightly.yml` runs on a cron schedule (cron uses **UTC**; `0 18 * * *` is 02:00 in the Philippines). It runs all tests and asks production for `/api/health`. GitHub may start it late.
+- If anything fails, a `notify` job opens an issue in the repository, using a token that can only create issues.
+- The **Run workflow** button has a tick box that fails the live check on purpose, so you can test the alarm.
+- GitHub switches off scheduled workflows in a public repository after 60 days without activity.
+
+Rollback is covered in section 11.
+
+## 5. Why the order matters
+
+| Step | It must come after | What breaks if you swap it |
+|---|---|---|
+| `npm ci` | checkout | There is no `package-lock.json` to read. |
+| Tests | install | Nothing is installed to run. |
+| `image` | `test` | You would publish an image nobody has tested. |
+| Registry login | build starts | The push is refused with `denied`. |
+| Image push | login | Nothing exists in the registry to deploy. |
+| `deploy-staging` | image push | Render would pull an image that does not exist yet. |
+| `deploy-production` | staging smoke test | A broken release would go live before being rehearsed. |
+| Approval | staging | You would be approving something nobody has seen working. |
+
+## 6. How the image reaches your repository's side panel
+
+On the repository's front page, the right-hand sidebar shows **Deployments** and **Packages**. They appear because of three lines in the pipeline:
+
+1. `environment: staging` and `environment: production` on the deploy jobs make GitHub record a **deployment** each time they run. The counter (for example 13) is how many times a job targeted an environment, and each entry shows the latest result.
+2. `docker/build-push-action` with `push: true` uploads the image to `ghcr.io`, which creates the **package**.
+3. The line `LABEL org.opencontainers.image.source="https://github.com/YOUR-NAME/YOUR-REPO"` in the Dockerfile links the package to this repository so it is listed in the sidebar.
+
+Click the package name to see its tags and the `docker pull` command.
+
+## 7. Docker for beginners
+
+An image is built from a `Dockerfile`, one instruction at a time. Each instruction becomes a cached layer, so copy the dependency files and install **before** copying your code: if only your code changes, Docker reuses the slow install layer.
+
+```dockerfile
+FROM node:22-alpine              # small official Linux image with Node
+LABEL org.opencontainers.image.source="https://github.com/YOUR-NAME/YOUR-REPO"
+WORKDIR /app                     # folder inside the image
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev            # runtime dependencies only (no test tools)
+COPY server.js ./
+COPY public ./public
+ENV NODE_ENV=production
+ENV PORT=3000
+EXPOSE 3000                      # documents the port
+USER node                        # run without admin rights
+HEALTHCHECK CMD node -e "fetch('http://localhost:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+CMD ["node", "server.js"]        # the command that starts the app
+```
+
+Try it on your computer (Docker Desktop must be running):
+
+```powershell
+docker build -t myapp:local .
+docker run --rm -d -p 8081:3000 --name myapp myapp:local
+Invoke-RestMethod http://localhost:8081/api/health
+docker ps
+docker stop myapp
+```
+
+`-p 8081:3000` means "my computer's port 8081 connects to port 3000 inside the container". If `docker ps` says `(healthy)`, the `HEALTHCHECK` passed. If a port is already used by another program, pick another number.
+
+## 8. Why two Render services
+
+| | Staging | Production |
+|---|---|---|
+| Purpose | A rehearsal copy that no customer sees. | The real site. |
+| Receives the new image | First, automatically. | Only after staging passes **and** you approve. |
+| What it catches | Problems that only appear when deploying: wrong port, missing settings, an image that fails to start. | Nothing: it should be boring. |
+
+Both run the **same image** with their own address and their own deploy hook. If staging fails, production is never touched. Free instances sleep after inactivity, so the first request can take about a minute.
+
+## 9. Shipping a change (the routine)
+
+Because `main` is protected, you never commit to it directly:
+
+```powershell
+git switch main
+git pull
+git switch -c feat/my-change
+# edit files, then:
+npx playwright test
+git add .
+git commit -m "Describe the change"
+git push -u origin feat/my-change
+```
+
+Then, on GitHub:
+1. Open the `pull/new/...` link printed by `git push` and click **Create pull request**.
+2. Wait for `check`, `test` and `image` to turn green. The deploy jobs are skipped on pull requests by design.
+3. Use the arrow on the merge button and choose **Squash and merge**, then **Delete branch**.
+4. Open **Actions**, click the new run, and wait for staging. When `deploy-production` waits, click **Review pending deployments** and **Approve and deploy**.
+
+Sync your computer afterwards:
+
+```powershell
+git switch main
+git pull
+git branch -D feat/my-change
+git fetch --prune
+```
+
+### Image tags and release markers in PowerShell
+
+Every successful run on `main` publishes two image tags. To fetch the exact image of the commit you are on:
+
+```powershell
+git switch main
+git pull
+$sha = git rev-parse HEAD
+docker pull "ghcr.io/YOUR-NAME/YOUR-REPO:$sha"
+docker pull "ghcr.io/YOUR-NAME/YOUR-REPO:latest"
+docker images "ghcr.io/YOUR-NAME/YOUR-REPO"
+```
+
+`latest` is a moving label. The SHA tag is permanent. If a run did not complete the `image` job, that SHA has no image.
+
+Optional release markers (git tags) label a commit with a version name. They are only labels in this pipeline: pushing a tag does not deploy anything.
+
+```powershell
+git tag -a v1.0.0 -m "First release"
+git push origin v1.0.0
+git tag --list
+```
+
+## 10. When things go wrong: how we investigate
+
+| Symptom | Command or place | Why we look there | What we found |
+|---|---|---|---|
+| Tests fail in CI | `npx playwright test` on your computer | Reproduce before guessing. If it fails locally, the code is the problem, not CI. | The error said `waiting for getByLabel('Full name')`. |
+| The error names a page element | `Select-String -Path public\index.html -Pattern "<label"` | Read the exact line the test depends on. | The label text was wrong, so the field could not be found. |
+| "Works on my machine" | `git ls-files` | CI only sees committed files. If a file is missing from this list, CI cannot see it. | Used to confirm every needed file was tracked. |
+| One test fails once, passes on re-run | Actions → **Re-run failed jobs** | Same commit, new attempt. Passing means timing, not logic. | A demo test guessed a delay instead of waiting for the product cards. |
+| `git pull` says an unfinished merge exists | `git status`, then `git log --oneline --graph -6`, then `git fetch` | See where your history and GitHub's differ before changing anything. | Edits had been made in two places. |
+| Push rejected: "rule violations" | Read the message | The ruleset worked as designed. | Use a branch and a pull request. |
+| Checks stay "Expected" forever | `Select-String -Path .github\workflows\ci.yml -Pattern "^  (check\|test\|image):"` | Job names must start at the same indent, or the whole file is invalid and nothing starts. | One job had two extra spaces. |
+| You edited a file and are unsure what changed | `git diff` | Shows each removed (`-`) and added (`+`) line. | Confirmed only the intended line changed. |
+| Deploy step fails with `exit code 3` | Environment secrets page | curl uses 3 for a malformed URL, which happens when the deploy hook secret is empty. | The hook was missing in that environment. |
+| `docker` says it cannot connect to the daemon | Start Docker Desktop | The `docker` command only talks to the running app. | It was not running. |
+| `docker pull` says `denied` | Package settings → visibility | A new package is private by default, and the first publish must have completed. | Made the package public. |
+| Something else answers on your port | `Get-NetTCPConnection -LocalPort 8080 -State Listen` | One port can serve only one program. | Another program owned 8080, so we used 8081. |
+
+## 11. Rolling back
+
+If a release is bad, undo it in the open:
+
+1. Open the merged pull request on GitHub and click **Revert**. GitHub creates a new pull request that undoes it.
+2. Let `check`, `test` and `image` pass, then **Squash and merge**.
+3. Approve the production deployment.
+4. Confirm with:
+
+```powershell
+Invoke-RestMethod https://YOUR-PRODUCTION-URL/api/health
+```
+
+History is never rewritten: the revert is a normal commit that went through the same checks. As an emergency shortcut, Render's own dashboard can redeploy the previous image, which works only while that image still exists in the registry (the SHA tags keep it there).
+
+If a **test** fails on `main` after a merge, the later jobs are skipped automatically, so nothing reaches production.
+
+## 12. Git commands used in this guide
+
+| Command | What it does |
+|---|---|
+| `git clone URL folder` | Downloads a repository. |
+| `git status` | Shows what changed and which branch you are on. |
+| `git switch name` / `git switch -c name` | Moves to a branch / creates and moves to a new one. |
+| `git add file` | Chooses a file for the next commit. |
+| `git commit -m "message"` | Saves the chosen changes with a note. |
+| `git push -u origin branch` | Uploads a branch and links it to GitHub's copy. |
+| `git pull` | Downloads GitHub's newest commits into your branch. |
+| `git fetch` / `git fetch --prune` | Downloads information without changing files / also forgets deleted remote branches. |
+| `git log --oneline --graph` | Shows history as a list with branching lines. |
+| `git diff` | Shows unsaved line-by-line changes. |
+| `git ls-files` | Lists the files git tracks. |
+| `git revert commit` | Creates a new commit that undoes an old one (add `-m 1` for a merge commit). |
+| `git branch -d name` / `-D name` | Deletes a merged branch / forces deletion. |
+| `git tag -a v1.0.0 -m "msg"` | Labels a commit. |
+
+## 13. Run it yourself
+
+```powershell
+npm ci
+npx playwright install chromium
+npx playwright test
 docker run --rm -p 8081:3000 ghcr.io/daviddcn/full-ci-cd-pipeline:latest
 ```
 
